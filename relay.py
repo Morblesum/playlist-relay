@@ -295,13 +295,23 @@ class AppleWeb:
         song.hover()
         add = song.get_by_role('button', name='个人收藏', exact=True)
         remove = song.get_by_role('button', name=re.compile('^(撤销|取消|移除).*收藏'))
+        page.wait_for_timeout(1500)  # Let account state load before clicking.
         if remove.count():
             return 'already favorite'
         if add.count() != 1 or not add.is_enabled():
             return 'review control'
         add.click()
         remove.wait_for(state='attached', timeout=8000)
-        return 'favorited'
+        # Immediate UI feedback can disappear when navigating away.
+        page.wait_for_timeout(2000)
+        page.reload(wait_until='domcontentloaded')
+        page.get_by_role('button', name='喜爱歌曲', exact=True).first.wait_for(state='attached')
+        song.hover()
+        for _ in range(10):
+            page.wait_for_timeout(400)
+            if remove.count() == 1:
+                return 'favorited'
+        return 'pending sync'
 
     def prepare(self, row, sid):
         page = self.page

@@ -147,6 +147,21 @@ class Tests(unittest.TestCase):
         self.assertFalse(confirmed_release(dict(row, Search='https://example.invalid')))
         self.assertEqual(fetch.call_count, 3)
 
+    def test_favorite_checks_persistence(self):
+        from relay import AppleWeb
+        page = Mock()
+        song = page.get_by_role.return_value.filter.return_value
+        song.count.return_value = 1
+        play, add, remove = Mock(), Mock(), Mock()
+        play.count.return_value = 1
+        song.get_by_role.side_effect = [play, add, remove]
+        add.count.return_value = 1
+        remove.count.return_value = 0
+        self.assertEqual(AppleWeb(page).favorite(ROW, '22'), 'pending sync')
+        page.reload.assert_called_once()
+        add.click.assert_called_once()
+        remove.click.assert_not_called()
+
     def test_favorite_never_unfavorites(self):
         from relay import AppleWeb
         page = Mock()

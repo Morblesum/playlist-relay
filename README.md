@@ -59,7 +59,7 @@ python relay.py apply approved.csv --limit 1 --assisted
 python relay.py favorite approved.csv --channel chrome --limit 1
 ```
 
-此命令只操作单曲的「个人收藏」按钮，忽略目标歌单名称，不创建播放列表。程序核对歌曲编号、曲名和歌手，已喜爱时跳过。网页显示撤销入口后才报告 favorited，设备端同步可能滞后，请在系统「喜爱歌曲」中复查。此模式不使用普通歌单的进度文件。
+此命令只操作单曲的「个人收藏」按钮，忽略目标歌单名称，不创建播放列表。程序核对歌曲编号、曲名和歌手，已喜爱时跳过。刷新网页后仍显示撤销入口才报告 favorited，pending sync 表示尚未确认保存，设备端同步可能滞后，请在系统「喜爱歌曲」中复查。此模式不使用普通歌单的进度文件。
 
 普通歌单遇到同名异曲时，默认报告 review title conflict 并继续。若已人工核对确实是两位不同歌手的作品，可在只含一条 approved 记录的文件上对 apply 使用 --allow-same-title。此选项仅放宽同名冲突检查。
 
