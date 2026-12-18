@@ -19,7 +19,7 @@ Paper Moons,Example Quartet,Demo Sessions,Demo Mix
 python3 relay.py plan songs.csv --output review.csv --limit 30 --interval 2
 ```
 
-默认取前 10 行。每次搜索会将曲名和首位艺人发给 music.apple.com。程序只读公开搜索结果中带有曲名、艺人和单曲编号的链接，按大小写、空格和 Unicode 规范化比较。不会自动接受翻唱、近似曲名或不同署名。搜索结果不完整，未找到不代表下架。临时网络错误最多请求三次，遇到 403 或 429 停止。输出文件已存在时不会覆盖。
+默认取前 10 行。每次搜索会将曲名和首位艺人发给 music.apple.com。程序只读公开搜索结果中带有曲名、艺人和单曲编号的链接，统一大小写、空格、常见版本标点和 Unicode，并识别合作艺人的逗号、& 和曲名末尾的 feat. 写法。不会自动接受翻唱、近似曲名或不同署名。搜索结果不完整，未找到不代表下架。临时网络错误最多请求三次，遇到 403 或 429 停止。输出文件已存在时不会覆盖。
 
 用文本编辑器或按纯文本导入 CSV 查看结果，避免表格软件执行外部数据中的公式。
 
@@ -30,7 +30,7 @@ python3 relay.py plan songs.csv --output review.csv --limit 30 --interval 2
 | review / error | 检查搜索结果或网络后再试 |
 | approved | 用户确认后手动填写，只有这些行可以进入写入流程 |
 
-保留要写入的行，另存为 approved.csv。URL 应为中国区 HTTPS 专辑链接，带有指向单曲的 i 参数。审核替代版本时把 Title、Artist 更新成对应的苹果曲名和艺人。不要使用来历不明的已批准文件。
+保留要写入的行，另存为 approved.csv。URL 应为中国区 HTTPS 专辑链接，带有指向单曲的 i 参数。AppleTitle、AppleArtist 保存网页实际署名。审核替代版本时请同时核对并更新这两列和 URL。两列均非空时，写入优先使用它们。不要使用来历不明的已批准文件。
 
 ## 2. 在独立浏览器中添加
 
@@ -44,7 +44,7 @@ python -m playwright install chromium
 python relay.py apply approved.csv --limit 1 --assisted
 ```
 
-只在苹果页面登录。确认账号后在终端输入 APPLY。辅助模式定位曲目，你在网页中选择单曲的「更多 → 添加到歌单」，完成后按回车触发回读。去掉 --assisted 可试用自动菜单操作。--limit 限制本轮新增验证成功的数量。程序逐条操作，未调用私有 API，不会下载音频。
+如已安装 Chrome 或 Edge，可跳过 playwright install chromium，在 apply 命令末尾加 --channel chrome 或 --channel msedge。独立浏览器不共享日常浏览器的会话。只在苹果页面登录。确认账号后在终端输入 APPLY。辅助模式定位曲目，你在网页中选择单曲的「更多 → 添加到歌单」，完成后按回车触发回读。去掉 --assisted 可试用自动菜单操作。--limit 限制本轮新增验证成功的数量。程序逐条操作，未调用私有 API，不会下载音频。
 
 - 写入前核对目标歌单；同名冲突、无法读全歌单或找不到网页控件时可能中止。虚拟滚动和地区语言差异可能影响读取。核对依赖可见元数据，无法保证同名录音完全一致。
 - 点击前记为 pending，回读成功后才记为 verified。网络中断可重跑同一命令。pending 会重新回读，仍未确认则停下。请先核对网页和设备上的同步结果，确认没有写入后才可手动移除对应的 pending 日志行再试。

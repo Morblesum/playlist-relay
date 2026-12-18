@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 
 BASE = 'https://music.apple.com'
 HOME = Path.home() / '.playlist-relay'
-FIELDS = ['Title', 'Artist', 'Album', 'Playlist', 'Status', 'URL', 'Search']
+FIELDS = ['Title', 'Artist', 'Album', 'Playlist', 'Status', 'URL', 'Search', 'AppleTitle', 'AppleArtist']
 
 
 def norm(value):
@@ -49,13 +49,30 @@ class Results(html.parser.HTMLParser):
             self.items[sid] = (*parts, link)
 
 
-def match(row, html):
+def identity(title, artist):
+    # Keep version words and artist order. Never silently drop a guest credit.
+    title, artist = norm(title), norm(artist)
+    guest = re.search(r'\s*[(\[]feat\.?\s+([^\])]+)[\])]$', title)
+    if guest:
+        artist += ', ' + guest[1]
+        title = title[:guest.start()]
+    title = re.sub(r'[()\[\].\s–—-]+', ' ', title).strip()
+    return title, tuple(re.split(r',\s+|\s+&\s+|、', artist))
+
+
+def candidates(row, html):
     parser = Results()
     parser.feed(html)
-    hits = [link for t, a, link in parser.items.values()
-            if norm(t) == norm(row['Title']) and norm(a) == norm(row['Artist'])]
+    target = identity(row['Title'], row['Artist'])
+    return [(t, a, link) for t, a, link in parser.items.values()
+            if identity(t, a) == target]
+
+
+def match(row, html):
+    hits = candidates(row, html)
     if len(hits) == 1:
-        return 'candidate', hits[0]
+        row['AppleTitle'], row['AppleArtist'], link = hits[0]
+        return 'candidate', link
     return ('ambiguous' if hits else 'review'), ''
 
 
@@ -91,11 +108,13 @@ def plan(args):
         for row in rows[:args.limit]:
             q = row['Title'] + ' ' + row['Artist'].split(',')[0]
             url = BASE + '/cn/search?term=' + quote(q, safe='')
-            row.update(Search=url, Status='error', URL='')
+            row.update(Search=url, Status='error', URL='', AppleTitle='', AppleArtist='')
             try:
                 if url not in cache:
                     time.sleep(args.interval)
                     req = Request(url, headers={'Accept-Language': 'zh-CN'})
+                    if len(cache) >= 16:
+                        cache.pop(next(iter(cache)))
                     cache[url] = fetch(req)
                 row['Status'], row['URL'] = match(row, cache[url])
             except (OSError, UnicodeError) as exc:
@@ -214,12 +233,16 @@ class AppleWeb:
 def apply(args):
     from playwright.sync_api import sync_playwright
     rows = [r for r in read_rows(args.csv) if r['Status'] == 'approved']
+    for row in rows:
+        if row['AppleTitle'] and row['AppleArtist']:
+            row['Title'], row['Artist'] = row['AppleTitle'], row['AppleArtist']
     if not rows:
         raise SystemExit('No approved rows.')
     HOME.mkdir(exist_ok=True, mode=0o700)
     path = HOME / 'progress.jsonl'
     with sync_playwright() as pw:
-        ctx = pw.chromium.launch_persistent_context(str(HOME / 'browser'), headless=False)
+        ctx = pw.chromium.launch_persistent_context(str(HOME / 'browser'), headless=False,
+                                                   channel=args.channel, locale='zh-CN')
         try:
             page = ctx.new_page()
             page.goto(BASE + '/cn/new', wait_until='domcontentloaded')
@@ -244,6 +267,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['plan', 'apply'])
     parser.add_argument('csv')
+    parser.add_argument('--channel', choices=['chrome', 'msedge'])
     parser.add_argument('--assisted', action='store_true')
     parser.add_argument('--output', default='plan.csv')
     parser.add_argument('--limit', type=int, default=10)

@@ -77,3 +77,18 @@ class Tests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             fetch('https://example.invalid')
         self.assertEqual(opener.call_count, 3)
+
+    def test_guest_credit(self):
+        row = dict(ROW, Artist='Example Quartet, Guest')
+        for name, artist in [('Paper Moons (feat. Guest)', 'Example Quartet'),
+                             ('Paper Moons', 'Example Quartet & Guest')]:
+            html = HTML.replace('Paper Moons', name).replace('Example Quartet', artist)
+            self.assertEqual(match(row, html), ('candidate', LINK))
+            self.assertEqual(row['AppleTitle'], name)
+            self.assertEqual(row['AppleArtist'], artist)
+        self.assertEqual(match(row, HTML)[0], 'review')
+
+    def test_version_punctuation(self):
+        html = HTML.replace('Paper Moons', 'Paper Moons - Film Edit.')
+        self.assertEqual(match(dict(ROW, Title='Paper Moons (Film Edit)'), html)[0], 'candidate')
+        self.assertEqual(match(ROW, html)[0], 'review')
