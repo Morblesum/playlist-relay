@@ -111,3 +111,23 @@ class Tests(unittest.TestCase):
         self.assertEqual(compare_track(row, 'Paper Moons、Guest', ''), 'conflict')
         self.assertEqual(compare_track(row, '', 'Paper Moons\nGuest'), 'conflict')
         self.assertEqual(compare_track(row, '', 'Paper Moons (Live)\nGuest'), 'other')
+
+    def test_search_fallback_checks_artist_and_recording(self):
+        from relay import AppleWeb, label_matches
+        self.assertTrue(label_matches(ROW, 'Paper Moons · 歌曲 · Example Quartet'))
+        self.assertFalse(label_matches(ROW, 'Paper Moons · 歌曲 · Other'))
+        self.assertFalse(label_matches(ROW, 'Paper Moons (Live) · 歌曲 · Example Quartet'))
+        page = Mock()
+        links = page.locator.return_value
+        links.count.return_value = 1
+        links.nth.return_value.get_attribute.return_value = LINK
+        with self.assertRaises(RuntimeError):
+            AppleWeb(page).search_result(ROW, '23')
+
+    def test_unavailable_recording_does_not_mark_pending(self):
+        from relay import RecordingUnavailable
+        self.web.contains.return_value = False
+        self.web.prepare.side_effect = RecordingUnavailable()
+        self.assertEqual(transfer(self.web, ROW, self.log), 'review recording')
+        self.web.submit.assert_not_called()
+        self.assertFalse(self.log.exists())

@@ -153,7 +153,10 @@ def transfer(web, row, path):
         return 'already present'
     if previous == 'pending':
         return 'pending'
-    web.prepare(row, sid)
+    try:
+        web.prepare(row, sid)
+    except RecordingUnavailable:
+        return 'review recording'
     append_log(path, key, 'pending')
     web.submit()
     for delay in (3, 6, 12):
@@ -162,6 +165,11 @@ def transfer(web, row, path):
             append_log(path, key, 'verified')
             return 'verified'
     return 'pending'
+
+
+def label_matches(row, label):
+    parts = re.split(r'\s*·\s*(?:歌曲|Song)\s*·\s*', label)
+    return len(parts) == 2 and identity(*parts) == identity(row['Title'], row['Artist'])
 
 
 def compare_track(row, label, text):
@@ -184,12 +192,17 @@ def compare_track(row, label, text):
     return 'other'
 
 
+class RecordingUnavailable(RuntimeError):
+    pass
+
+
 class AppleWeb:
     """Experimental adapter for the simplified Chinese web player."""
     def __init__(self, page, assisted=False):
         self.page = page
         self.assisted = assisted
-        page.set_default_timeout(12000)
+        page.set_default_timeout(20000)
+        page.set_default_navigation_timeout(45000)
 
     def contains(self, row):
         page = self.page
@@ -222,18 +235,46 @@ class AppleWeb:
             raise RuntimeError('Possible duplicate title. Check manually.')
         return False
 
+    def search_result(self, row, sid):
+        # Rebuild a trusted URL rather than opening an arbitrary CSV Search value.
+        q = row['Title'] + ' ' + row['Artist'].split(' & ')[0]
+        self.page.goto(BASE + '/cn/search?term=' + quote(q, safe=''),
+                       wait_until='domcontentloaded')
+        links = self.page.locator('[data-testid="top-search-result"] a[aria-label][href]')
+        links.first.wait_for(state='attached')
+        for i in range(links.count()):
+            link = links.nth(i)
+            href = link.get_attribute('href') or ''
+            if href.startswith('/cn/'):
+                href = BASE + href
+            if track_id(href) != sid:
+                continue
+            if not label_matches(row, link.get_attribute('aria-label') or ''):
+                continue
+            cards = self.page.locator('[data-testid="top-search-result"]').filter(
+                has=self.page.locator('a[href$="?i=' + sid + '"]'))
+            if cards.count() == 1 and cards.get_by_role('button', name=re.compile('^播放')).count():
+                return cards
+        raise RecordingUnavailable('Could not verify this recording in search results.')
+
     def prepare(self, row, sid):
         page = self.page
         page.goto(row['URL'], wait_until='domcontentloaded')
         link = page.locator('a[href*="/song/"][href$="/' + sid + '"]')
         song = page.get_by_role('row').filter(has=link)
+        label = '播放' + row['Artist'] + '的《' + row['Title'] + '》'
+        play = page.get_by_role('button', name=label, exact=True)
+        rows = page.get_by_role('row')
+        rows.first.wait_for()
+        if not song.count():
+            song = self.search_result(row, sid)
+        elif not song.filter(has=play).count():
+            raise RecordingUnavailable('Song credits differ or playback unavailable')
         song.wait_for()
         if self.assisted:
             song.scroll_into_view_if_needed()
             print('Check song:', row['Title'], row['Artist'], '->', row['Playlist'])
             return
-        label = '播放' + row['Artist'] + '的《' + row['Title'] + '》'
-        song.get_by_role('button', name=label, exact=True).wait_for(state='attached')
         song.hover()
         song.get_by_role('button', name='更多', exact=True).click()
         page.get_by_role('button', name='添加到歌单', exact=True).click()
