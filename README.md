@@ -51,6 +51,18 @@ python relay.py apply approved.csv --limit 1 --assisted
 - 浏览器会话和进度保存在用户目录下的 .playlist-relay/。单个目录只用于一个账号，进度键为歌单名称和苹果曲目 ID。不要并发执行，不要分享浏览器目录。更换账号前请退出浏览器并隔离原目录。
 - 网页可能调整，身份验证、订阅要求和服务限制由苹果决定。遇到验证码请自行处理，遇到限流请停止并稍后重试。无需将密码、Cookie 或开发者密钥提供给项目维护者。
 
+## 3. 给单曲点喜爱
+
+只想标为「喜爱」时，输入 CSV 的 Playlist 列可以填 Favorites。按上述流程生成候选，核对并改为 approved 后执行：
+
+```sh
+python relay.py favorite approved.csv --channel chrome --limit 1
+```
+
+此命令只操作单曲的「个人收藏」按钮，忽略目标歌单名称，不创建播放列表。程序核对歌曲编号、曲名和歌手，已喜爱时跳过。网页显示撤销入口后才报告 favorited，设备端同步可能滞后，请在系统「喜爱歌曲」中复查。此模式不使用普通歌单的进度文件。
+
+普通歌单遇到同名异曲时，默认报告 review title conflict 并继续。若已人工核对确实是两位不同歌手的作品，可在只含一条 approved 记录的文件上对 apply 使用 --allow-same-title。此选项仅放宽同名冲突检查。
+
 ## 开发与反馈
 
 ```sh

@@ -146,3 +146,23 @@ class Tests(unittest.TestCase):
         self.assertFalse(confirmed_release(dict(row, Artist='Other')))
         self.assertFalse(confirmed_release(dict(row, Search='https://example.invalid')))
         self.assertEqual(fetch.call_count, 3)
+
+    def test_favorite_never_unfavorites(self):
+        from relay import AppleWeb
+        page = Mock()
+        song = page.get_by_role.return_value.filter.return_value
+        song.count.return_value = 1
+        play, add, remove = Mock(), Mock(), Mock()
+        play.count.return_value = 1
+        song.get_by_role.side_effect = [play, add, remove]
+        remove.count.return_value = 1
+        self.assertEqual(AppleWeb(page).favorite(ROW, '22'), 'already favorite')
+        add.click.assert_not_called()
+        remove.click.assert_not_called()
+
+    def test_favorite_rejects_ambiguous_song(self):
+        from relay import AppleWeb
+        page = Mock()
+        page.get_by_role.return_value.filter.return_value.count.return_value = 2
+        self.assertEqual(AppleWeb(page).favorite(ROW, '22'), 'review recording')
+        page.get_by_role.return_value.click.assert_not_called()

@@ -203,13 +203,18 @@ def confirmed_release(row):
     return any(link == row['URL'] for _, _, link in candidates(row, html))
 
 
+class TitleConflict(RuntimeError):
+    pass
+
+
 class RecordingUnavailable(RuntimeError):
     pass
 
 
 class AppleWeb:
     """Experimental adapter for the simplified Chinese web player."""
-    def __init__(self, page, assisted=False):
+    def __init__(self, page, assisted=False, allow_same_title=False):
+        self.allow_same_title = allow_same_title
         self.page = page
         self.assisted = assisted
         page.set_default_timeout(20000)
@@ -250,8 +255,8 @@ class AppleWeb:
             if state == 'same':
                 return True
             conflict |= state == 'conflict'
-        if conflict:
-            raise RuntimeError('Possible duplicate title. Check manually.')
+        if conflict and not self.allow_same_title:
+            raise TitleConflict('Possible duplicate title. Check manually.')
         return False
 
     def search_result(self, row, sid):
@@ -275,6 +280,28 @@ class AppleWeb:
             if cards.count() == 1 and cards.get_by_role('button', name=re.compile('^播放')).count():
                 return cards
         raise RecordingUnavailable('Could not verify this recording in search results.')
+
+    def favorite(self, row, sid):
+        """Only click an explicit positive action, never toggle blindly."""
+        page = self.page
+        page.goto(row['URL'], wait_until='domcontentloaded')
+        page.get_by_role('button', name='喜爱歌曲', exact=True).first.wait_for(state='attached')
+        page.get_by_role('row').first.wait_for()
+        song = page.get_by_role('row').filter(has=page.locator(
+            'a[href*="/song/"][href$="/' + sid + '"]'))
+        label = '播放' + row['Artist'] + '的《' + row['Title'] + '》'
+        if song.count() != 1 or song.get_by_role('button', name=label, exact=True).count() != 1:
+            return 'review recording'
+        song.hover()
+        add = song.get_by_role('button', name='个人收藏', exact=True)
+        remove = song.get_by_role('button', name=re.compile('^(撤销|取消|移除).*收藏'))
+        if remove.count():
+            return 'already favorite'
+        if add.count() != 1 or not add.is_enabled():
+            return 'review control'
+        add.click()
+        remove.wait_for(state='attached', timeout=8000)
+        return 'favorited'
 
     def prepare(self, row, sid):
         page = self.page
@@ -322,6 +349,8 @@ def apply(args):
             row['Title'], row['Artist'] = row['AppleTitle'], row['AppleArtist']
     if not rows:
         raise SystemExit('No approved rows.')
+    if args.allow_same_title and (args.action != 'apply' or len(rows) != 1):
+        raise SystemExit('Use --allow-same-title with one reviewed playlist row only.')
     HOME.mkdir(exist_ok=True, mode=0o700)
     path = HOME / 'progress.jsonl'
     with sync_playwright() as pw:
@@ -332,10 +361,23 @@ def apply(args):
             page.goto(BASE + '/cn/new', wait_until='domcontentloaded')
             if input('Log in and check the account. Type APPLY to write: ') != 'APPLY':
                 return
-            web = AppleWeb(page, args.assisted)
+            web = AppleWeb(page, args.assisted, args.allow_same_title)
             count = 0
             for row in rows:
-                status = transfer(web, row, path)
+                if args.action == 'favorite':
+                    sid = track_id(row['URL'])
+                    if not sid:
+                        continue
+                    status = web.favorite(row, sid)
+                    print(status, row['Title'], flush=True)
+                    count += int(status == 'favorited')
+                    if count >= args.limit:
+                        break
+                    continue
+                try:
+                    status = transfer(web, row, path)
+                except TitleConflict:
+                    status = 'review title conflict'
                 print(status, row['Playlist'], row['Title'])
                 if status == 'pending':
                     print('Verify manually before resuming. No automatic resubmission.')
@@ -349,9 +391,11 @@ def apply(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['plan', 'apply'])
+    parser.add_argument('action', choices=['plan', 'apply', 'favorite'])
     parser.add_argument('csv')
     parser.add_argument('--channel', choices=['chrome', 'msedge'])
+    parser.add_argument('--allow-same-title', action='store_true',
+                        help='Only for a manually reviewed namesake by a different artist')
     parser.add_argument('--assisted', action='store_true')
     parser.add_argument('--output', default='plan.csv')
     parser.add_argument('--limit', type=int, default=10)
