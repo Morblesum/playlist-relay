@@ -1,0 +1,79 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from relay import match, track_id, transfer, read_rows, history
+
+LINK = 'https://music.apple.com/cn/album/test/1?i=22'
+ROW = dict(Title='Paper Moons', Artist='Example Quartet',
+           Playlist='Demo Mix', Status='approved', URL=LINK)
+HTML = f'<a href="{LINK}" aria-label="Paper Moons · 歌曲 · Example Quartet"></a>'
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log = Path(folder.name) / 'records'
+        self.web = Mock()
+
+    def test_csv(self):
+        self.assertEqual(list(read_rows('example.csv'))[1]['Title'], 'North, Then West')
+
+    def test_invalid_links(self):
+        for url in ['http://music.apple.com/cn/album/a/1?i=1',
+                    LINK.replace('.com', '.com.example.org'), LINK + '&i=3',
+                    LINK.split('?')[0], 'file:///tmp/a']:
+            self.assertIsNone(track_id(url))
+
+    def test_distinct_recordings(self):
+        self.assertEqual(match(ROW, HTML * 2), ('candidate', LINK))
+        self.assertEqual(match(ROW, HTML + HTML.replace('i=22', 'i=23')), ('ambiguous', ''))
+
+    def test_artist_and_version(self):
+        for k in ['Artist', 'Title']:
+            self.assertEqual(match(dict(ROW, **{k: ROW[k] + ' Live'}), HTML)[0], 'review')
+
+    def test_preview_only(self):
+        self.assertEqual(transfer(self.web, dict(ROW, Status='candidate'), self.log), 'skipped')
+        self.assertFalse(self.web.mock_calls)
+
+    def test_existing(self):
+        self.web.contains.return_value = True
+        self.assertEqual(transfer(self.web, ROW, self.log), 'already present')
+        self.web.submit.assert_not_called()
+
+    @patch('relay.time.sleep')
+    def test_resume(self, sleep):
+        self.web.contains.side_effect = [False, False, True]
+        self.assertEqual(transfer(self.web, ROW, self.log), 'verified')
+        self.assertEqual(transfer(self.web, ROW, self.log), 'already verified')
+        self.web.submit.assert_called_once()
+
+    def test_crash_after_submit(self):
+        self.web.contains.return_value = False
+        self.web.submit.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            transfer(self.web, ROW, self.log)
+        self.assertEqual(transfer(self.web, ROW, self.log), 'pending')
+        self.web.submit.assert_called_once()
+        self.web.contains.return_value = True
+        transfer(self.web, ROW, self.log)
+        self.assertEqual(history(self.log)[('Demo Mix', '22')], 'verified')
+
+    def test_prepare_failure(self):
+        self.web.contains.return_value = False
+        self.web.prepare.side_effect = RuntimeError
+        with self.assertRaises(RuntimeError):
+            transfer(self.web, ROW, self.log)
+        self.assertFalse(self.log.exists())
+
+    @patch('relay.time.sleep')
+    @patch('relay.urlopen')
+    def test_read_retry(self, opener, sleep):
+        from relay import fetch
+        opener.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            fetch('https://example.invalid')
+        self.assertEqual(opener.call_count, 3)

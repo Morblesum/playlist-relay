@@ -1,0 +1,11 @@
+*
+!/.gitignore
+!/relay.py
+!/test_relay.py
+!/README.md
+!/LICENSE
+!/requirements.txt
+!/example.csv
+!/.github/
+!/.github/workflows/
+!/.github/workflows/tests.yml

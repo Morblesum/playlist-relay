@@ -1,0 +1,254 @@
+"""Local CSV -> Apple Music web playlist helper. No developer token required."""
+import argparse
+import csv
+import html.parser
+import json
+import os
+import re
+import time
+import unicodedata
+from pathlib import Path
+from urllib.parse import quote, urlsplit, parse_qs
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+BASE = 'https://music.apple.com'
+HOME = Path.home() / '.playlist-relay'
+FIELDS = ['Title', 'Artist', 'Album', 'Playlist', 'Status', 'URL', 'Search']
+
+
+def norm(value):
+    return ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
+
+
+def track_id(link):
+    url = urlsplit(link)
+    if url.scheme != 'https' or url.netloc != 'music.apple.com':
+        return None
+    if re.fullmatch(r'/cn/album/(?:[^/]+/)?[0-9]+', url.path):
+        ids = parse_qs(url.query).get('i', [])
+        if len(ids) == 1 and re.fullmatch('[0-9]+', ids[0]):
+            return ids[0]
+    return None
+
+
+class Results(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.items = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag != 'a':
+            return
+        attrs = dict(attrs)
+        label = attrs.get('aria-label') or ''
+        link = attrs.get('href') or ''
+        parts = re.split(r'\s*·\s*(?:歌曲|Song)\s*·\s*', label)
+        sid = track_id(link)
+        if sid and len(parts) == 2:
+            self.items[sid] = (*parts, link)
+
+
+def match(row, html):
+    parser = Results()
+    parser.feed(html)
+    hits = [link for t, a, link in parser.items.values()
+            if norm(t) == norm(row['Title']) and norm(a) == norm(row['Artist'])]
+    if len(hits) == 1:
+        return 'candidate', hits[0]
+    return ('ambiguous' if hits else 'review'), ''
+
+
+def read_rows(path):
+    with open(path, encoding='utf-8-sig', newline='') as src:
+        for i, raw in enumerate(csv.DictReader(src), 2):
+            row = {k: (raw.get(k) or '').strip() for k in FIELDS}
+            if None in raw or not all(row[k] for k in ('Title', 'Artist', 'Playlist')):
+                raise ValueError(f'Invalid CSV row {i}')
+            yield row
+
+
+def fetch(req):
+    for attempt in range(3):
+        try:
+            with urlopen(req, timeout=20) as r:
+                return r.read(6000000).decode('utf-8')
+        except HTTPError as exc:
+            if attempt == 2 or exc.code not in (502, 503, 504):
+                raise
+        except (URLError, TimeoutError):
+            if attempt == 2:
+                raise
+        time.sleep(2 ** (attempt + 1))
+
+
+def plan(args):
+    rows = list(read_rows(args.csv))
+    with open(args.output, 'x', encoding='utf-8-sig', newline='') as dest:
+        writer = csv.DictWriter(dest, fieldnames=FIELDS)
+        writer.writeheader()
+        cache = {}
+        for row in rows[:args.limit]:
+            q = row['Title'] + ' ' + row['Artist'].split(',')[0]
+            url = BASE + '/cn/search?term=' + quote(q, safe='')
+            row.update(Search=url, Status='error', URL='')
+            try:
+                if url not in cache:
+                    time.sleep(args.interval)
+                    req = Request(url, headers={'Accept-Language': 'zh-CN'})
+                    cache[url] = fetch(req)
+                row['Status'], row['URL'] = match(row, cache[url])
+            except (OSError, UnicodeError) as exc:
+                print('Search failed:', type(exc).__name__)
+                if getattr(exc, 'code', None) in (403, 429):
+                    raise SystemExit('Search temporarily unavailable. Stop and retry later.')
+            writer.writerow(row)
+            dest.flush()
+            print(row['Status'], row['Title'])
+
+
+def append_log(path, key, status):
+    with path.open('a', encoding='utf-8') as log:
+        log.write(json.dumps([key, status], ensure_ascii=False) + '\n')
+        log.flush()
+        os.fsync(log.fileno())
+
+
+def history(path):
+    if not path.exists():
+        return {}
+    return {tuple(key): state for key, state in
+            map(json.loads, path.read_text(encoding='utf-8').splitlines())}
+
+
+def transfer(web, row, path):
+    sid = track_id(row['URL'])
+    if row['Status'] != 'approved' or not sid:
+        return 'skipped'
+    key = (row['Playlist'], sid)
+    previous = history(path).get(key)
+    if previous == 'verified':
+        return 'already verified'
+    if web.contains(row):
+        append_log(path, key, 'verified')
+        return 'already present'
+    if previous == 'pending':
+        return 'pending'
+    web.prepare(row, sid)
+    append_log(path, key, 'pending')
+    web.submit()
+    for delay in (3, 6, 12):
+        time.sleep(delay)
+        if web.contains(row):
+            append_log(path, key, 'verified')
+            return 'verified'
+    return 'pending'
+
+
+class AppleWeb:
+    """Experimental adapter for the simplified Chinese web player."""
+    def __init__(self, page, assisted=False):
+        self.page = page
+        self.assisted = assisted
+        page.set_default_timeout(12000)
+
+    def contains(self, row):
+        page = self.page
+        page.goto(BASE + '/cn/new', wait_until='domcontentloaded')
+        name = row['Playlist']
+        sidebar = page.get_by_role('button', name=name, exact=True)
+        sidebar.click()
+        page.wait_for_url(re.compile(r'https://music\.apple\.com/(?:cn/)?library/playlist/'))
+        page.get_by_role('heading', name=name, exact=True).first.wait_for()
+        tracks = page.get_by_role('row')
+        tracks.first.wait_for()
+        # Avoid writing if a long or virtualized list has not fully loaded.
+        summary = page.get_by_text(re.compile(r'^\s*[\d,]+\s*首歌曲')).first
+        total = int(re.search(r'[\d,]+', summary.inner_text()).group().replace(',', ''))
+        for _ in range(12):
+            if tracks.count() >= total:
+                break
+            tracks.last.scroll_into_view_if_needed()
+            page.wait_for_timeout(500)
+        if tracks.count() != total:
+            raise RuntimeError('Playlist incomplete; check the web player.')
+        title, artist = norm(row['Title']), norm(row['Artist'])
+        for i in range(total):
+            item = tracks.nth(i)
+            text = norm((item.get_attribute('aria-label') or '') + ' ' + item.inner_text())
+            parts = [norm(v) for v in item.inner_text().splitlines()]
+            label = norm(item.get_attribute('aria-label') or '')
+            if (title in parts and artist in parts) or label == title + '、' + artist:
+                return True
+            if title in parts or label.startswith(title + '、') or title in text.split(' (')[0].split('、'):
+                raise RuntimeError('Possible duplicate title. Check manually.')
+        return False
+
+    def prepare(self, row, sid):
+        page = self.page
+        page.goto(row['URL'], wait_until='domcontentloaded')
+        link = page.locator('a[href*="/song/"][href$="/' + sid + '"]')
+        song = page.get_by_role('row').filter(has=link)
+        song.wait_for()
+        if self.assisted:
+            song.scroll_into_view_if_needed()
+            print('Check song:', row['Title'], row['Artist'], '->', row['Playlist'])
+            return
+        label = '播放' + row['Artist'] + '的《' + row['Title'] + '》'
+        song.get_by_role('button', name=label, exact=True).wait_for(state='attached')
+        song.hover()
+        song.get_by_role('button', name='更多', exact=True).click()
+        page.get_by_text('添加到歌单', exact=True).click()
+        # Limit choices to a visible menu, never a similarly named sidebar button.
+        menu = page.locator('[role="menu"],[role="dialog"],[popover],amp-contextual-menu')
+        self.choice = menu.get_by_role('button', name=row['Playlist'], exact=True)
+        self.choice.first.wait_for()
+
+    def submit(self):
+        if self.assisted:
+            input('Use the song menu to add it once, then press Enter to verify: ')
+        else:
+            self.choice.first.click()
+
+
+def apply(args):
+    from playwright.sync_api import sync_playwright
+    rows = [r for r in read_rows(args.csv) if r['Status'] == 'approved']
+    if not rows:
+        raise SystemExit('No approved rows.')
+    HOME.mkdir(exist_ok=True, mode=0o700)
+    path = HOME / 'progress.jsonl'
+    with sync_playwright() as pw:
+        ctx = pw.chromium.launch_persistent_context(str(HOME / 'browser'), headless=False)
+        try:
+            page = ctx.new_page()
+            page.goto(BASE + '/cn/new', wait_until='domcontentloaded')
+            if input('Log in and check the account. Type APPLY to write: ') != 'APPLY':
+                return
+            web = AppleWeb(page, args.assisted)
+            count = 0
+            for row in rows:
+                status = transfer(web, row, path)
+                print(status, row['Playlist'], row['Title'])
+                if status == 'pending':
+                    print('Verify manually before resuming. No automatic resubmission.')
+                    break
+                count += int(status == 'verified')
+                if count >= args.limit:
+                    break
+        finally:
+            ctx.close()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['plan', 'apply'])
+    parser.add_argument('csv')
+    parser.add_argument('--assisted', action='store_true')
+    parser.add_argument('--output', default='plan.csv')
+    parser.add_argument('--limit', type=int, default=10)
+    parser.add_argument('--interval', type=float, default=2)
+    args = parser.parse_args()
+    if args.limit < 1 or args.interval < 1:
+        parser.error('limit and interval must be at least 1')
+    (plan if args.action == 'plan' else apply)(args)

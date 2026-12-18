@@ -1,0 +1,62 @@
+# Playlist Relay
+
+把 CSV 歌单中的曲目匹配到 Apple Music 中国区，用浏览器逐首添加到已有歌单。MIT · Python 3.9+ · 实验版
+
+**当前验证范围**：在 Safari 中通过 Apple Music 网页菜单连续添加过四首歌，Mac 音乐 App 回读成功。Python 匹配器做过网页样本回放，进度管理做过离线测试。Playwright 适配器还没有完成真实账号端到端验证。首次运行请只试一首。
+
+## 1. 生成候选清单
+
+下载源码并在项目目录中运行。匹配阶段只用 Python 标准库。输入 UTF-8 CSV，支持 BOM 和带引号的逗号。必填 Title、Artist、Playlist，Album 可选。每条记录对应一个目标歌单中的一首歌。
+
+```csv
+Title,Artist,Album,Playlist
+Paper Moons,Example Quartet,Demo Sessions,Demo Mix
+```
+
+示例是虚构数据。换成自己的曲目后运行：
+
+```sh
+python3 relay.py plan songs.csv --output review.csv --limit 30 --interval 2
+```
+
+默认取前 10 行。每次搜索会将曲名和首位艺人发给 music.apple.com。程序只读公开搜索结果中带有曲名、艺人和单曲编号的链接，按大小写、空格和 Unicode 规范化比较。不会自动接受翻唱、近似曲名或不同署名。搜索结果不完整，未找到不代表下架。临时网络错误最多请求三次，遇到 403 或 429 停止。输出文件已存在时不会覆盖。
+
+用文本编辑器或按纯文本导入 CSV 查看结果，避免表格软件执行外部数据中的公式。
+
+| Status | 处理方式 |
+| --- | --- |
+| candidate | 曲名与艺人一致。打开 URL 核对专辑、原唱、现场版等信息 |
+| ambiguous | 多个录音符合，使用 Search 列人工选择 |
+| review / error | 检查搜索结果或网络后再试 |
+| approved | 用户确认后手动填写，只有这些行可以进入写入流程 |
+
+保留要写入的行，另存为 approved.csv。URL 应为中国区 HTTPS 专辑链接，带有指向单曲的 i 参数。审核替代版本时把 Title、Artist 更新成对应的苹果曲名和艺人。不要使用来历不明的已批准文件。
+
+## 2. 在独立浏览器中添加
+
+需要可用的 Apple Music 账号、简体中文网页、同名且已有至少一首歌的目标播放列表。请先在 Apple Music 中创建并放入第一首歌。请使用支持 Playwright 的 Python 版本。
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m playwright install chromium
+python relay.py apply approved.csv --limit 1 --assisted
+```
+
+只在苹果页面登录。确认账号后在终端输入 APPLY。辅助模式定位曲目，你在网页中选择单曲的「更多 → 添加到歌单」，完成后按回车触发回读。去掉 --assisted 可试用自动菜单操作。--limit 限制本轮新增验证成功的数量。程序逐条操作，未调用私有 API，不会下载音频。
+
+- 写入前核对目标歌单；同名冲突、无法读全歌单或找不到网页控件时可能中止。虚拟滚动和地区语言差异可能影响读取。核对依赖可见元数据，无法保证同名录音完全一致。
+- 点击前记为 pending，回读成功后才记为 verified。网络中断可重跑同一命令。pending 会重新回读，仍未确认则停下。请先核对网页和设备上的同步结果，确认没有写入后才可手动移除对应的 pending 日志行再试。
+- 浏览器会话和进度保存在用户目录下的 .playlist-relay/。单个目录只用于一个账号，进度键为歌单名称和苹果曲目 ID。不要并发执行，不要分享浏览器目录。更换账号前请退出浏览器并隔离原目录。
+- 网页可能调整，身份验证、订阅要求和服务限制由苹果决定。遇到验证码请自行处理，遇到限流请停止并稍后重试。无需将密码、Cookie 或开发者密钥提供给项目维护者。
+
+## 开发与反馈
+
+```sh
+python3 -m unittest -v
+```
+
+测试只使用虚构样例和模拟对象。提交问题时附操作系统、浏览器版本、失败阶段和脱敏错误。请勿附真实歌单、账号、登录截图或浏览器状态。仓库采用文件白名单，新文件需先更新 .gitignore。
+
+本项目独立开发，与 Apple 或音乐平台无隶属关系。
