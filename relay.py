@@ -164,6 +164,26 @@ def transfer(web, row, path):
     return 'pending'
 
 
+def compare_track(row, label, text):
+    title = norm(row['Title'])
+    label = norm(label)
+    parts = [norm(v) for v in text.splitlines() if norm(v)]
+    credits = identity(title, row['Artist'])[1]
+    prefix = title + '、'
+    if label.startswith(prefix):
+        actual = label[len(prefix):]
+        if identity(title, actual)[1] == credits:
+            return 'same'
+    if title in parts:
+        start = parts.index(title) + 1
+        for stop in range(start + 1, min(start + 2 * len(credits), len(parts)) + 1):
+            if identity(title, ' '.join(parts[start:stop]))[1] == credits:
+                return 'same'
+    if label.startswith(prefix) or title in parts:
+        return 'conflict'
+    return 'other'
+
+
 class AppleWeb:
     """Experimental adapter for the simplified Chinese web player."""
     def __init__(self, page, assisted=False):
@@ -191,16 +211,15 @@ class AppleWeb:
             page.wait_for_timeout(500)
         if tracks.count() != total:
             raise RuntimeError('Playlist incomplete; check the web player.')
-        title, artist = norm(row['Title']), norm(row['Artist'])
+        conflict = False
         for i in range(total):
             item = tracks.nth(i)
-            text = norm((item.get_attribute('aria-label') or '') + ' ' + item.inner_text())
-            parts = [norm(v) for v in item.inner_text().splitlines()]
-            label = norm(item.get_attribute('aria-label') or '')
-            if (title in parts and artist in parts) or label == title + '、' + artist:
+            state = compare_track(row, item.get_attribute('aria-label') or '', item.inner_text())
+            if state == 'same':
                 return True
-            if title in parts or label.startswith(title + '、') or title in text.split(' (')[0].split('、'):
-                raise RuntimeError('Possible duplicate title. Check manually.')
+            conflict |= state == 'conflict'
+        if conflict:
+            raise RuntimeError('Possible duplicate title. Check manually.')
         return False
 
     def prepare(self, row, sid):
@@ -217,7 +236,7 @@ class AppleWeb:
         song.get_by_role('button', name=label, exact=True).wait_for(state='attached')
         song.hover()
         song.get_by_role('button', name='更多', exact=True).click()
-        page.get_by_text('添加到歌单', exact=True).click()
+        page.get_by_role('button', name='添加到歌单', exact=True).click()
         # Limit choices to a visible menu, never a similarly named sidebar button.
         menu = page.locator('[role="menu"],[role="dialog"],[popover],amp-contextual-menu')
         self.choice = menu.get_by_role('button', name=row['Playlist'], exact=True)

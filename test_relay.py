@@ -92,3 +92,22 @@ class Tests(unittest.TestCase):
         html = HTML.replace('Paper Moons', 'Paper Moons - Film Edit.')
         self.assertEqual(match(dict(ROW, Title='Paper Moons (Film Edit)'), html)[0], 'candidate')
         self.assertEqual(match(ROW, html)[0], 'review')
+
+    def test_menu_uses_accessible_button_not_repeated_text(self):
+        from relay import AppleWeb
+        page = Mock()
+        web = AppleWeb(page)
+        web.prepare(ROW, '22')
+        page.get_by_role.assert_any_call('button', name='添加到歌单', exact=True)
+        page.get_by_text.assert_not_called()
+        page.get_by_role.return_value.click.assert_called_once()
+        web.choice.first.click.assert_not_called()
+
+    def test_split_artist_credits(self):
+        from relay import compare_track
+        row = dict(ROW, Artist='Example Quartet & Guest')
+        self.assertEqual(compare_track(row, '', 'Paper Moons\nExample Quartet\n&\nGuest'), 'same')
+        self.assertEqual(compare_track(row, 'Paper Moons、Example Quartet、Guest', ''), 'same')
+        self.assertEqual(compare_track(row, 'Paper Moons、Guest', ''), 'conflict')
+        self.assertEqual(compare_track(row, '', 'Paper Moons\nGuest'), 'conflict')
+        self.assertEqual(compare_track(row, '', 'Paper Moons (Live)\nGuest'), 'other')
