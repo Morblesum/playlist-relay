@@ -174,7 +174,7 @@ def label_matches(row, label):
 
 def compare_track(row, label, text):
     title = norm(row['Title'])
-    label = norm(label)
+    label = re.sub(r"^儿童不宜、", "", norm(label))
     parts = [norm(v) for v in text.splitlines() if norm(v)]
     credits = identity(title, row['Artist'])[1]
     prefix = title + '、'
@@ -192,6 +192,17 @@ def compare_track(row, label, text):
     return 'other'
 
 
+def confirmed_release(row):
+    query = row.get('Search', '')
+    if not query.startswith(BASE + '/cn/search?term='):
+        return False
+    try:
+        html = fetch(Request(query, headers={'Accept-Language': 'zh-CN'}))
+    except (OSError, UnicodeError):
+        return False
+    return any(link == row['URL'] for _, _, link in candidates(row, html))
+
+
 class RecordingUnavailable(RuntimeError):
     pass
 
@@ -206,10 +217,15 @@ class AppleWeb:
 
     def contains(self, row):
         page = self.page
-        page.goto(BASE + '/cn/new', wait_until='domcontentloaded')
         name = row['Playlist']
+        if '/library/playlist/' in page.url and not page.get_by_role(
+                'heading', name=name, exact=True).count():
+            page.goto(BASE + '/cn/new', wait_until='domcontentloaded')
+        if not page.url.startswith(BASE + '/'):
+            raise RuntimeError('Unexpected browser origin')
         sidebar = page.get_by_role('button', name=name, exact=True)
-        sidebar.click()
+        if '/library/playlist/' not in page.url:
+            sidebar.click()
         page.wait_for_url(re.compile(r'https://music\.apple\.com/(?:cn/)?library/playlist/'))
         page.get_by_role('heading', name=name, exact=True).first.wait_for()
         tracks = page.get_by_role('row')
@@ -225,9 +241,12 @@ class AppleWeb:
         if tracks.count() != total:
             raise RuntimeError('Playlist incomplete; check the web player.')
         conflict = False
-        for i in range(total):
-            item = tracks.nth(i)
-            state = compare_track(row, item.get_attribute('aria-label') or '', item.inner_text())
+        snapshot = tracks.evaluate_all(
+            "rows => rows.map(r => [r.getAttribute('aria-label') || '', r.innerText])")
+        if len(snapshot) != total:
+            raise RuntimeError('Playlist changed during verification.')
+        for label, text in snapshot:
+            state = compare_track(row, label, text)
             if state == 'same':
                 return True
             conflict |= state == 'conflict'
@@ -267,7 +286,12 @@ class AppleWeb:
         rows = page.get_by_role('row')
         rows.first.wait_for()
         if not song.count():
-            song = self.search_result(row, sid)
+            # Some labeled recordings expose a menu but no inline playback link.
+            explicit = page.get_by_role('row', name='儿童不宜、' + row['Title'], exact=True)
+            if explicit.count() == 1 and track_id(page.url) == sid and confirmed_release(row):
+                song = explicit
+            else:
+                song = self.search_result(row, sid)
         elif not song.filter(has=play).count():
             raise RecordingUnavailable('Song credits differ or playback unavailable')
         song.wait_for()

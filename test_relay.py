@@ -131,3 +131,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(transfer(self.web, ROW, self.log), 'review recording')
         self.web.submit.assert_not_called()
         self.assertFalse(self.log.exists())
+
+    def test_explicit_badge_is_not_an_artist(self):
+        from relay import compare_track
+        self.assertEqual(compare_track(ROW, '儿童不宜、Paper Moons、Example Quartet', ''), 'same')
+        self.assertEqual(compare_track(ROW, '儿童不宜、Paper Moons、Other', ''), 'conflict')
+
+    @patch('relay.fetch', return_value=HTML)
+    def test_release_confirmation(self, fetch):
+        from relay import confirmed_release
+        row = dict(ROW, Search='https://music.apple.com/cn/search?term=example')
+        self.assertTrue(confirmed_release(row))
+        self.assertFalse(confirmed_release(dict(row, URL=LINK + '1')))
+        self.assertFalse(confirmed_release(dict(row, Artist='Other')))
+        self.assertFalse(confirmed_release(dict(row, Search='https://example.invalid')))
+        self.assertEqual(fetch.call_count, 3)
