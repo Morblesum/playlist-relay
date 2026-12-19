@@ -60,16 +60,51 @@ def identity(title, artist):
     return title, tuple(re.split(r',\s+|\s+&\s+|、', artist))
 
 
-def candidates(row, html):
+def recording_key(title, artist, aliases=None):
+    """Keep the lead artist and version. Compare named guests as a set."""
+    title = norm(title).replace("’", "'")
+    guests = re.search(r'\s*[(\[](?:ft|feat|featuring)\.?\s+([^\])]+)[\])]$', title)
+    if guests:
+        artist += ', ' + guests[1]
+        title = title[:guests.start()]
+    title, artists = identity(title, artist)
+    credits = [(aliases or {}).get(a, a) for a in artists]
+    return title, credits[0], tuple(sorted(set(credits[1:]) - {credits[0]}))
+
+
+def local_recording(source, target, aliases=None):
+    """Compare (title, artist, album, seconds) from two catalogs."""
+    if recording_key(*source[:2], aliases) != recording_key(*target[:2], aliases):
+        return False
+    if not source[0].strip() or not source[1].strip():
+        return False
+    a, b = map(lambda x: norm(x[2]), (source, target))
+    if a != b and re.search(r'\b(live|cover|remix|acoustic|karaoke|demo|instrumental|edit|version|sped up|slowed|unplugged)\b|现场|演唱会|翻唱|伴奏', a + ' ' + b):
+        return False
+    return min(float(source[3]), float(target[3])) > 0 and abs(float(source[3]) - float(target[3])) <= 4
+
+
+def load_aliases(path):
+    raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if not isinstance(raw, dict) or not all(
+            isinstance(v, str) and norm(v) for pair in raw.items() for v in pair):
+        raise ValueError("Expected non-empty artist names in an alias object")
+    names = {norm(k): norm(v) for k, v in raw.items()}
+    if len(names) != len(raw) or set(names) & set(names.values()):
+        raise ValueError("Use unique aliases pointing directly to canonical names")
+    return names
+
+
+def candidates(row, html, aliases=None):
     parser = Results()
     parser.feed(html)
-    target = identity(row['Title'], row['Artist'])
+    target = recording_key(row['Title'], row['Artist'], aliases)
     return [(t, a, link) for t, a, link in parser.items.values()
-            if identity(t, a) == target]
+            if recording_key(t, a, aliases) == target]
 
 
-def match(row, html):
-    hits = candidates(row, html)
+def match(row, html, aliases=None):
+    hits = candidates(row, html, aliases)
     if len(hits) == 1:
         row['AppleTitle'], row['AppleArtist'], link = hits[0]
         return 'candidate', link
@@ -100,6 +135,7 @@ def fetch(req):
 
 
 def plan(args):
+    aliases = load_aliases(args.aliases) if args.aliases else {}
     rows = list(read_rows(args.csv))
     with open(args.output, 'x', encoding='utf-8-sig', newline='') as dest:
         writer = csv.DictWriter(dest, fieldnames=FIELDS)
@@ -116,7 +152,7 @@ def plan(args):
                     if len(cache) >= 16:
                         cache.pop(next(iter(cache)))
                     cache[url] = fetch(req)
-                row['Status'], row['URL'] = match(row, cache[url])
+                row['Status'], row['URL'] = match(row, cache[url], aliases)
             except (OSError, UnicodeError) as exc:
                 print('Search failed:', type(exc).__name__)
                 if getattr(exc, 'code', None) in (403, 429):
@@ -407,6 +443,7 @@ if __name__ == '__main__':
     parser.add_argument('--allow-same-title', action='store_true',
                         help='Only for a manually reviewed namesake by a different artist')
     parser.add_argument('--assisted', action='store_true')
+    parser.add_argument('--aliases', help='Reviewed artist alias JSON for plan only')
     parser.add_argument('--output', default='plan.csv')
     parser.add_argument('--limit', type=int, default=10)
     parser.add_argument('--interval', type=float, default=2)

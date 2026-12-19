@@ -181,3 +181,29 @@ class Tests(unittest.TestCase):
         page.get_by_role.return_value.filter.return_value.count.return_value = 2
         self.assertEqual(AppleWeb(page).favorite(ROW, '22'), 'review recording')
         page.get_by_role.return_value.click.assert_not_called()
+
+    def test_credit_variants(self):
+        from relay import recording_key
+        song = recording_key("Don’t Go (ft. B & C)", "A, B")
+        self.assertEqual(song, recording_key("Don't Go", "A, C, B"))
+        self.assertNotEqual(song, recording_key("Don't Go", "B, A, C"))
+        self.assertNotEqual(song, recording_key("Don't Go", "A, B"))
+
+    def test_local_album_and_duration(self):
+        from relay import local_recording
+        src = ("Sky", "River", "Blue", 121)
+        target = ("Sky", "Rio", "Gold", 123)
+        self.assertFalse(local_recording(src, target))
+        self.assertTrue(local_recording(src, target, {"rio": "river"}))
+        self.assertFalse(local_recording(src, ("Sky", "River", "Live", 121)))
+        self.assertFalse(local_recording(src, ("Sky", "River", "Blue", 126)))
+
+    def test_opt_in_aliases(self):
+        from relay import load_aliases
+        self.log.write_text('{"Echo": "Example Quartet"}')
+        row = dict(ROW, Artist='Echo')
+        self.assertEqual(match(row, HTML)[0], 'review')
+        self.assertEqual(match(row, HTML, load_aliases(self.log))[0], 'candidate')
+        self.log.write_text('{"A":"B","B":"C"}')
+        with self.assertRaises(ValueError):
+            load_aliases(self.log)
