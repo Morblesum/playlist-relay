@@ -273,6 +273,12 @@ class AppleWeb:
         tracks.first.wait_for()
         # Avoid writing if a long or virtualized list has not fully loaded.
         summary = page.get_by_text(re.compile(r'^\s*[\d,]+\s*首歌曲')).first
+        # Long playlists can render the summary only after loading more rows.
+        for _ in range(12):
+            if summary.count():
+                break
+            tracks.last.scroll_into_view_if_needed()
+            page.wait_for_timeout(500)
         total = int(re.search(r'[\d,]+', summary.inner_text()).group().replace(',', ''))
         for _ in range(12):
             if tracks.count() >= total:
@@ -379,12 +385,14 @@ class AppleWeb:
         menu = page.locator('[role="menu"],[role="dialog"],[popover],amp-contextual-menu')
         self.choice = menu.get_by_role('button', name=row['Playlist'], exact=True)
         self.choice.first.wait_for()
+        if self.choice.count() != 1:
+            raise RecordingUnavailable('Ambiguous destination menu')
 
     def submit(self):
         if self.assisted:
             input('Use the song menu to add it once, then press Enter to verify: ')
         else:
-            self.choice.first.click()
+            self.choice.click()
 
 
 def apply(args):

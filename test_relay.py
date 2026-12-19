@@ -97,6 +97,7 @@ class Tests(unittest.TestCase):
         from relay import AppleWeb
         page = Mock()
         web = AppleWeb(page)
+        page.locator.return_value.get_by_role.return_value.count.return_value = 1
         web.prepare(ROW, '22')
         page.get_by_role.assert_any_call('button', name='添加到歌单', exact=True)
         page.get_by_text.assert_not_called()
@@ -207,3 +208,20 @@ class Tests(unittest.TestCase):
         self.log.write_text('{"A":"B","B":"C"}')
         with self.assertRaises(ValueError):
             load_aliases(self.log)
+
+    def test_submission_uses_strict_menu_locator(self):
+        from relay import AppleWeb
+        web = AppleWeb(Mock())
+        web.choice = Mock()
+        web.submit()
+        web.choice.click.assert_called_once()
+        web.choice.first.click.assert_not_called()
+
+    def test_repeated_destination_stops_before_click(self):
+        from relay import AppleWeb, RecordingUnavailable
+        page = Mock()
+        choice = page.locator.return_value.get_by_role.return_value
+        choice.count.return_value = 2
+        with self.assertRaises(RecordingUnavailable):
+            AppleWeb(page).prepare(ROW, '22')
+        choice.click.assert_not_called()
