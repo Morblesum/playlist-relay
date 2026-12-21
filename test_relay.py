@@ -97,7 +97,7 @@ class Tests(unittest.TestCase):
         from relay import AppleWeb
         page = Mock()
         web = AppleWeb(page)
-        page.locator.return_value.get_by_role.return_value.count.return_value = 1
+        page.locator.return_value.locator.return_value.filter.return_value.get_by_role.return_value.count.return_value = 1
         web.prepare(ROW, '22')
         page.get_by_role.assert_any_call('button', name='添加到歌单', exact=True)
         page.get_by_text.assert_not_called()
@@ -220,7 +220,7 @@ class Tests(unittest.TestCase):
     def test_repeated_destination_stops_before_click(self):
         from relay import AppleWeb, RecordingUnavailable
         page = Mock()
-        choice = page.locator.return_value.get_by_role.return_value
+        choice = page.locator.return_value.locator.return_value.filter.return_value.get_by_role.return_value
         choice.count.return_value = 2
         with self.assertRaises(RecordingUnavailable):
             AppleWeb(page).prepare(ROW, '22')
@@ -245,3 +245,18 @@ class Tests(unittest.TestCase):
         self.assertFalse(movement_matches(song, dict(ROW, Title='Song: Remix'), '22'))
         song.get_by_role.return_value.count.return_value = 0
         self.assertFalse(movement_matches(song, row, '22'))
+
+    def test_destination_scoped_to_full_list(self):
+        from relay import AppleWeb
+        page = Mock()
+        menu = page.locator.return_value
+        groups = menu.locator.return_value
+        full_list = groups.filter.return_value
+        full_list.get_by_role.return_value.count.return_value = 1
+        web = AppleWeb(page)
+        web.prepare(ROW, '22')
+        menu.locator.assert_called_with('ul > div')
+        pattern = groups.filter.call_args.kwargs['has_text']
+        self.assertTrue(pattern.search('所有播放列表 Demo Mix'))
+        self.assertFalse(pattern.search('最近播放 Demo Mix'))
+        full_list.get_by_role.assert_called_once_with('button', name=ROW['Playlist'], exact=True)

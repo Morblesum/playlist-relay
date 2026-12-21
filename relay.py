@@ -398,7 +398,9 @@ class AppleWeb:
         page.get_by_role('button', name='添加到歌单', exact=True).click()
         # Limit choices to a visible menu, never a similarly named sidebar button.
         menu = page.locator('[role="menu"],[role="dialog"],[popover],amp-contextual-menu')
-        self.choice = menu.get_by_role('button', name=row['Playlist'], exact=True)
+        # Recent entries can reorder while syncing. Only target the full list.
+        full_list = menu.locator('ul > div').filter(has_text=re.compile(r'^\s*所有播放列表'))
+        self.choice = full_list.get_by_role('button', name=row['Playlist'], exact=True)
         self.choice.first.wait_for()
         if self.choice.count() != 1:
             raise RecordingUnavailable('Ambiguous destination menu')
