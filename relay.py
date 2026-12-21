@@ -230,6 +230,17 @@ def compare_track(row, label, text):
     return 'other'
 
 
+def movement_matches(song, row, sid):
+    """Accept a shortened classical label only for the verified catalog ID."""
+    _, sep, part = row['Title'].rpartition(': ')
+    if not sep or not re.match(r'^(?:[IVXL]+\.|No\. \d+)\s+\S', part):
+        return False
+    if not sid or track_id(row.get('URL', '')) != sid or song.count() != 1:
+        return False
+    label = '播放' + row['Artist'] + '的《' + part + '》'
+    return song.get_by_role('button', name=label, exact=True).count() == 1
+
+
 def confirmed_release(row):
     query = row.get('Search', '')
     if not query.startswith(BASE + '/cn/search?term='):
@@ -334,7 +345,9 @@ class AppleWeb:
         song = page.get_by_role('row').filter(has=page.locator(
             'a[href*="/song/"][href$="/' + sid + '"]'))
         label = '播放' + row['Artist'] + '的《' + row['Title'] + '》'
-        if song.count() != 1 or song.get_by_role('button', name=label, exact=True).count() != 1:
+        if song.count() != 1 or (
+                song.get_by_role('button', name=label, exact=True).count() != 1
+                and not movement_matches(song, row, sid)):
             return 'review recording'
         song.hover()
         add = song.get_by_role('button', name='个人收藏', exact=True)
@@ -373,7 +386,7 @@ class AppleWeb:
                 song = explicit
             else:
                 song = self.search_result(row, sid)
-        elif not song.filter(has=play).count():
+        elif not song.filter(has=play).count() and not movement_matches(song, row, sid):
             raise RecordingUnavailable('Song credits differ or playback unavailable')
         song.wait_for()
         if self.assisted:

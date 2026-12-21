@@ -232,3 +232,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(actual, recording_key("Example (Radio Edit)", "O'Example, Echo"))
         self.assertNotEqual(actual, recording_key("Example", "O'Example, Echo"))
         self.assertNotEqual(actual, recording_key("Example (Live)", "O'Example, Echo"))
+
+    def test_movement_requires_matching_id_and_credit(self):
+        from relay import movement_matches
+        song = Mock()
+        song.count.return_value = 1
+        song.get_by_role.return_value.count.return_value = 1
+        row = dict(ROW, Title='Suite in C: IV. Finale')
+        self.assertTrue(movement_matches(song, row, '22'))
+        song.get_by_role.assert_called_once_with('button', name='播放Example Quartet的《IV. Finale》', exact=True)
+        self.assertFalse(movement_matches(song, row, '23'))
+        self.assertFalse(movement_matches(song, dict(ROW, Title='Song: Remix'), '22'))
+        song.get_by_role.return_value.count.return_value = 0
+        self.assertFalse(movement_matches(song, row, '22'))
