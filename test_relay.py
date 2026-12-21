@@ -225,3 +225,10 @@ class Tests(unittest.TestCase):
         with self.assertRaises(RecordingUnavailable):
             AppleWeb(page).prepare(ROW, '22')
         choice.click.assert_not_called()
+
+    def test_guest_before_version(self):
+        from relay import recording_key
+        actual = recording_key("Example (feat. Echo) [Radio Edit]", "O’Example")
+        self.assertEqual(actual, recording_key("Example (Radio Edit)", "O'Example, Echo"))
+        self.assertNotEqual(actual, recording_key("Example", "O'Example, Echo"))
+        self.assertNotEqual(actual, recording_key("Example (Live)", "O'Example, Echo"))

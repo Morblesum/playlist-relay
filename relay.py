@@ -63,10 +63,12 @@ def identity(title, artist):
 def recording_key(title, artist, aliases=None):
     """Keep the lead artist and version. Compare named guests as a set."""
     title = norm(title).replace("’", "'")
-    guests = re.search(r'\s*[(\[](?:ft|feat|featuring)\.?\s+([^\])]+)[\])]$', title)
+    artist = norm(artist).replace("’", "'")
+    # Preserve any version or soundtrack label after a featured credit.
+    guests = re.search(r'\s*[(\[](?:ft|feat|featuring)\.?\s+([^\])]+)[\])](?=\s*(?:$|[\[(]))', title)
     if guests:
         artist += ', ' + guests[1]
-        title = title[:guests.start()]
+        title = title[:guests.start()] + ' ' + title[guests.end():]
     title, artists = identity(title, artist)
     credits = [(aliases or {}).get(a, a) for a in artists]
     return title, credits[0], tuple(sorted(set(credits[1:]) - {credits[0]}))
