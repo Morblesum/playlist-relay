@@ -260,3 +260,34 @@ class Tests(unittest.TestCase):
         self.assertTrue(pattern.search('所有播放列表 Demo Mix'))
         self.assertFalse(pattern.search('最近播放 Demo Mix'))
         full_list.get_by_role.assert_called_once_with('button', name=ROW['Playlist'], exact=True)
+
+class RegionTests(unittest.TestCase):
+    def compare(self, links, duration=200000):
+        from regions import compare
+        def song(i, country):
+            return dict(trackId=i, artistId=8, trackName="Sky (feat. Echo)", artistName="River",
+                        trackTimeMillis=duration, trackViewUrl=f"https://music.apple.com/{country}/album/1?i={i}")
+        def query(action, country, **kw):
+            if country != 'cn':
+                return [song(5, country)]
+            return [song(*link) for link in links] if kw.get('id') == '8' else []
+        return compare(dict(Title='Sky', Artist='Echo, River', Seconds='200', Playlist='Demo',
+                            Status='approved', URL='untrusted'), query)
+
+    def test_foreign_cannot_be_approved(self):
+        r = self.compare([(5, 'us')])
+        self.assertEqual((r['Status'], r['URL']), ('review', ''))
+        self.assertIn('/us/song/5', r['Foreign'])
+
+    def test_alternate_release(self):
+        r = self.compare([(9, 'cn')])
+        self.assertEqual((r['Status'], r['Evidence']), ('candidate', 'metadata'))
+
+    def test_exact_id(self):
+        self.assertEqual(self.compare([(5, 'cn')])['Evidence'], 'same ID')
+
+    def test_multiple_ids(self):
+        self.assertEqual(self.compare([(5, 'cn'), (9, 'cn')])['Status'], 'ambiguous')
+
+    def test_wrong_duration(self):
+        self.assertEqual(self.compare([(5, 'cn')], 205000)['Evidence'], 'no match')
